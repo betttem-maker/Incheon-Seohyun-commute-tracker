@@ -87,8 +87,17 @@
   .hist-bus{font-size:11px;color:var(--bus);margin-top:2px;}
   .btn-secondary{width:100%;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);color:var(--text);font-weight:600;font-size:13px;margin-top:2px;}
   .dep-filter{display:flex;gap:6px;margin-bottom:10px;}
-  .dep-filter-btn{flex:1;padding:7px 4px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted);font-size:12px;font-weight:600;}
+  .dep-filter-btn{flex:1;min-width:0;padding:7px 2px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted);font-size:12px;font-weight:600;}
   .dep-filter-btn.active{background:var(--arrival);border-color:var(--arrival);color:#fff;}
+  #bus-summary .stat-row + .stat-row{margin-top:8px;}
+  .bus-sub{font-size:11px;color:var(--muted);margin:14px 0 0;}
+  .bus-row{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:8px;}
+  .bus-row-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;}
+  .bus-num{font-size:15px;font-weight:700;color:var(--bus);}
+  .bus-meta{font-size:11px;color:var(--muted);text-align:right;}
+  .ride-bar{display:flex;height:6px;border-radius:3px;overflow:hidden;margin:8px 0 6px;background:var(--line);}
+  .ride-bar span{display:block;height:100%;}
+  .bus-tags{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--muted);}
 </style>
 </head>
 <body>
@@ -183,13 +192,22 @@
   </section>
 
   <section>
+    <div class="sec-title">버스 요약 <span class="count" id="bus-sum-count"></span></div>
+    <div id="bus-summary"></div>
+  </section>
+
+  <section>
     <div class="sec-title">출발 시간대별 평균 <span class="count" id="departure-count"></span></div>
     <div class="dep-filter" id="dep-filter">
       <button class="dep-filter-btn active" data-filter="all" type="button">전체</button>
-      <button class="dep-filter-btn" data-filter="weekday" type="button">평일</button>
-      <button class="dep-filter-btn" data-filter="friday" type="button">금요일</button>
+      <button class="dep-filter-btn" data-filter="weekday" type="button">월~목</button>
+      <button class="dep-filter-btn" data-filter="1" type="button">월</button>
+      <button class="dep-filter-btn" data-filter="2" type="button">화</button>
+      <button class="dep-filter-btn" data-filter="3" type="button">수</button>
+      <button class="dep-filter-btn" data-filter="4" type="button">목</button>
+      <button class="dep-filter-btn" data-filter="5" type="button">금</button>
     </div>
-    <div class="chart-wrap"><canvas id="chart-departure"></canvas></div>
+    <div class="chart-wrap" id="departure-wrap"><canvas id="chart-departure"></canvas></div>
   </section>
 
   <section>
@@ -199,7 +217,7 @@
 
   <section>
     <div class="sec-title">날씨별 평균 <span class="count" id="weather-count"></span></div>
-    <div class="chart-wrap"><canvas id="chart-weather"></canvas></div>
+    <div class="chart-wrap" id="weather-wrap"><canvas id="chart-weather"></canvas></div>
   </section>
 
   <section>
@@ -634,7 +652,10 @@ function renderStackedChart(canvasId, chartRef, groups, labels){
         x:{ stacked:true, ticks:{color:'#8B93A7', font:{size:10}}, grid:{color:'#2A3040'} },
         y:{ stacked:true, ticks:{color:'#8B93A7'}, grid:{color:'#2A3040'}, title:{display:true,text:'분',color:'#8B93A7'} }
       },
-      plugins:{ legend:{ display: defs.length>1, labels:{ color:'#EDEFF4', boxWidth:12, font:{size:11} } } }
+      plugins:{
+        legend:{ display: defs.length>1, labels:{ color:'#EDEFF4', boxWidth:12, font:{size:11} } },
+        tooltip:{ callbacks:{ footer:(items)=>{ const g = groups[items[0].dataIndex] || []; return g.length ? 'n='+g.length+'건' : ''; } } }
+      }
     }
   });
 }
@@ -658,14 +679,15 @@ const weatherChartRef = {};
 function renderWeatherChart(){
   const byW = groupBy(r=> r.weather || null, chartRecords());
   const keys = WEATHER_LIST.map(w=> w.emoji+' '+w.key).filter(k=> byW[k] && byW[k].length);
-  const wrap = document.getElementById('chart-weather').parentElement;
+  const wrap = document.getElementById('weather-wrap');
   const totalN = keys.reduce((s,k)=> s+byW[k].length, 0);
   document.getElementById('weather-count').textContent = totalN ? `n=${totalN}` : '';
   if(!keys.length){
+    if(weatherChartRef.chart){ weatherChartRef.chart.destroy(); weatherChartRef.chart = null; }
     wrap.innerHTML = '<div class="empty-state">날씨를 기록한 데이터가 아직 없어요.</div>';
     return;
   }
-  if(!document.getElementById('chart-weather')) wrap.innerHTML = '<canvas id="chart-weather"></canvas>';
+  if(!wrap.querySelector('canvas')) wrap.innerHTML = '<canvas id="chart-weather"></canvas>';
   const labels = keys;
   const groupsInOrder = keys.map(k=> byW[k]);
   renderStackedChart('chart-weather', weatherChartRef, groupsInOrder, labels);
@@ -680,26 +702,32 @@ function departureBucket(departure){
 }
 
 const departureChartRef = {};
-// 출발 시간대별 평균 차트 전용 필터: 전체 / 평일(월~목) / 금요일
+// 출발 시간대별 평균 차트 전용 필터: 전체 / 월~목 / 요일 하나씩(월·화·수·목·금)
 let departureFilter = 'all';
+const DEP_FILTER_LABELS = { all:'전체', weekday:'월~목', '1':'월', '2':'화', '3':'수', '4':'목', '5':'금' };
 function filteredRecordsForDeparture(){
   const recs = chartRecords();
   if(departureFilter === 'weekday') return recs.filter(r=>{ const wd=weekdayOf(r.date); return wd>=1 && wd<=4; });
-  if(departureFilter === 'friday') return recs.filter(r=> weekdayOf(r.date)===5);
+  if(/^[1-5]$/.test(departureFilter)) return recs.filter(r=> weekdayOf(r.date)===Number(departureFilter));
   return recs;
 }
 
 function renderDepartureChart(){
   const byDep = groupBy(r=> departureBucket(r.departure), filteredRecordsForDeparture());
   const keys = Object.keys(byDep).sort((a,b)=> toMin(a)-toMin(b));
-  const wrap = document.getElementById('chart-departure').parentElement;
+  const wrap = document.getElementById('departure-wrap');
   const totalN = keys.reduce((s,k)=> s+byDep[k].length, 0);
-  document.getElementById('departure-count').textContent = totalN ? `n=${totalN}` : '';
+  const fLabel = DEP_FILTER_LABELS[departureFilter] || '전체';
+  document.getElementById('departure-count').textContent = totalN ? `${fLabel} · n=${totalN}` : '';
   if(!keys.length){
-    wrap.innerHTML = '<div class="empty-state">해당 조건의 출발 시각 기록이 아직 없어요.</div>';
+    if(departureChartRef.chart){ departureChartRef.chart.destroy(); departureChartRef.chart = null; }
+    const msg = departureFilter==='all'
+      ? '출발 시각이 기록된 데이터가 아직 없어요.'
+      : `${fLabel}${/^[1-5]$/.test(departureFilter) ? '요일' : ''} 기록이 아직 없어요.`;
+    wrap.innerHTML = '<div class="empty-state">'+msg+'</div>';
     return;
   }
-  if(!document.getElementById('chart-departure')) wrap.innerHTML = '<canvas id="chart-departure"></canvas>';
+  if(!wrap.querySelector('canvas')) wrap.innerHTML = '<canvas id="chart-departure"></canvas>';
   const labels = keys.map(k=>{
     const arr = byDep[k];
     const avgTotal = Math.round(mean(arr.map(a=>a.total)));
@@ -765,6 +793,80 @@ function renderOntimeStats(){
     <div class="stat-card"><div class="stat-num">${avgEarly}분</div><div class="stat-label">여유 있을 때 평균</div></div>
     <div class="stat-card"><div class="stat-num ${avgLate>0?'bad':''}">${avgLate}분</div><div class="stat-label">지각할 때 평균</div></div>
   `;
+}
+
+// ===== 버스 요약: 승차감 분포 / 뒷자리 종류 / 버스 번호별 =====
+function renderBusSummary(){
+  const wrap = document.getElementById('bus-summary');
+  const recs = currentRecords().filter(r=> r.busNumber || r.rearSeat || r.rideQuality);
+  const dirLabel = currentDirection==='to' ? '출근' : '퇴근';
+  document.getElementById('bus-sum-count').textContent = recs.length ? `${dirLabel} · n=${recs.length}` : '';
+  if(!recs.length){
+    wrap.innerHTML = '<div class="empty-state">버스 번호·뒷자리·승차감을 입력하면 여기에 요약돼요.</div>';
+    return;
+  }
+
+  // 출근은 버스 구간(버스탑승→도착), 퇴근은 구간 구분이 없어 총 소요시간을 기준으로 본다
+  const metricLabel = currentDirection==='to' ? '버스 구간' : '총 소요';
+  const metricOf = r=>{
+    const d = getDurations(r);
+    if(!d.valid) return null;
+    if(currentDirection==='to'){ const s = d.segments.find(s=> s.key==='bus'); return s ? s.minutes : null; }
+    return d.total;
+  };
+  const countOf = (arr, key, v)=> arr.filter(r=> r[key]===v).length;
+  const rideColor = { '좋음':'var(--good)', '보통':'var(--muted)', '나쁨':'var(--danger)' };
+
+  const rideTotals = RIDE_OPTIONS.map(v=> countOf(recs,'rideQuality',v));
+  const seatTotals = REAR_SEAT_OPTIONS.map(v=> countOf(recs,'rearSeat',v));
+
+  let html = `
+    <div class="stat-row">
+      <div class="stat-card"><div class="stat-num good">${rideTotals[0]}</div><div class="stat-label">승차감 좋음</div></div>
+      <div class="stat-card"><div class="stat-num">${rideTotals[1]}</div><div class="stat-label">승차감 보통</div></div>
+      <div class="stat-card"><div class="stat-num bad">${rideTotals[2]}</div><div class="stat-label">승차감 나쁨</div></div>
+    </div>
+    <div class="stat-row">
+      <div class="stat-card"><div class="stat-num">${seatTotals[0]}</div><div class="stat-label">맨 뒷자리 ${REAR_SEAT_OPTIONS[0]}</div></div>
+      <div class="stat-card"><div class="stat-num">${seatTotals[1]}</div><div class="stat-label">맨 뒷자리 ${REAR_SEAT_OPTIONS[1]}</div></div>
+    </div>
+    <div class="bus-sub">버스 번호별 · ${metricLabel} 평균 기준</div>`;
+
+  const groups = {};
+  recs.forEach(r=>{
+    const key = String(r.busNumber || '').trim() || '번호 미입력';
+    (groups[key] = groups[key] || []).push(r);
+  });
+  const keys = Object.keys(groups).sort((a,b)=>{
+    if(a==='번호 미입력') return 1;
+    if(b==='번호 미입력') return -1;
+    return groups[b].length - groups[a].length || a.localeCompare(b);
+  });
+
+  keys.forEach(k=>{
+    const arr = groups[k];
+    const metrics = arr.map(metricOf).filter(v=> v!==null);
+    const avgText = metrics.length ? `${metricLabel} 평균 ${Math.round(mean(metrics))}분` : `${metricLabel} 평균 -`;
+    const rc = RIDE_OPTIONS.map(v=> countOf(arr,'rideQuality',v));
+    const sc = REAR_SEAT_OPTIONS.map(v=> countOf(arr,'rearSeat',v));
+    const rideSum = rc.reduce((a,b)=>a+b,0);
+
+    const bar = rideSum ? `<div class="ride-bar">${RIDE_OPTIONS.map((v,i)=> rc[i] ? `<span style="width:${rc[i]/rideSum*100}%;background:${rideColor[v]}"></span>` : '').join('')}</div>` : '';
+    const rideTxt = rideSum
+      ? '승차감 ' + RIDE_OPTIONS.map((v,i)=> rc[i] ? `<span style="color:${rideColor[v]}">${v} ${rc[i]}</span>` : '').filter(Boolean).join(' · ')
+      : '승차감 미입력';
+    const seatTxt = sc.some(n=>n)
+      ? '뒷자리 ' + REAR_SEAT_OPTIONS.map((v,i)=> sc[i] ? `${v} ${sc[i]}` : '').filter(Boolean).join(' · ')
+      : '뒷자리 미입력';
+
+    html += `<div class="bus-row">
+      <div class="bus-row-top"><div class="bus-num">${escapeHtml(k)}</div><div class="bus-meta">${arr.length}회 · ${avgText}</div></div>
+      ${bar}
+      <div class="bus-tags"><span>${rideTxt}</span><span>${seatTxt}</span></div>
+    </div>`;
+  });
+
+  wrap.innerHTML = html;
 }
 
 function renderAvgTotalStat(){
@@ -873,6 +975,7 @@ function renderAll(){
   renderBusNumberList();
   renderOntimeStats();
   renderAvgTotalStat();
+  renderBusSummary();
   renderDepartureChart();
   renderWeekdayChart();
   renderWeatherChart();
