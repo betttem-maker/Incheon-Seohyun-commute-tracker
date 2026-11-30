@@ -890,15 +890,20 @@ function parseBusNote(note){
     const after = t.slice(m.index + m[0].length, m.index + m[0].length + 3);
     const startsWithLetter = /[A-Za-z]/.test(m[1][0]);
     if(!startsWithLetter && /[\d:.\-]/.test(prev)) continue;
-    if(/^\s*(분|시간|시|명|원|개|%|km|㎞|cm|m)/.test(after)) continue;
+    // 숫자 바로 뒤에 단위가 붙은 경우만 제외 ('120분', '3000원'). '1000 개구림'처럼 띄어 쓴 글자는 단위로 보지 않는다
+    if(/^(?:분|시간|%|km|㎞|cm)/.test(after) || /^(?:시|명|원|개)(?![가-힣])/.test(after) || /^\s+(?:분|시간)/.test(after)) continue;
     out.busNumber = m[1].toUpperCase();
     break;
   }
 
   // 승차감: '승차감 ○○'이 있으면 그 부분을, 없으면 비고 전체에서 단어를 찾는다
-  const bad = /(안|별로|못)\s*(좋|편)|나쁨|나빴|나쁘|나빠|별로|최악|불편|흔들|울렁|멀미|덜컹|거칠|난폭|구림|구려|구렸|구리다/;
-  const good = /좋|쾌적|편안|편했|편함|굿|최고|훌륭|짱|만족|부드러|안정/;
-  const mid = /보통|무난|평범|괜찮|그럭저럭/;
+  // 비고 속 평가 단어 -> 승차감
+  //   좋음 : 좋음(좋다), 굿, 괜찮음, 훌륭
+  //   나쁨 : 별로, 최악, 개구림(구림), 나쁨   ('안 좋음'처럼 부정이 붙으면 나쁨)
+  //   보통 : 보통, 무난, 평범
+  const bad = /(안|못)\s*(좋|괜찮|편)|나쁨|나쁘|나빠|나빴|별로|최악|구림|구려|구렸/;
+  const good = /좋|굿|괜찮|훌륭/;
+  const mid = /보통|무난|평범/;
   const pick = s => bad.test(s) ? '나쁨' : good.test(s) ? '좋음' : mid.test(s) ? '보통' : '';
   const ex = t.indexOf('승차감');
   out.rideQuality = (ex >= 0 && pick(t.slice(ex, ex + 14))) || pick(t) || '';
