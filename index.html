@@ -408,6 +408,13 @@ function isSubwayOnly(){
   return currentDirection==='to' && cb && cb.checked;
 }
 
+// 선택한 날짜의 현재 탭(출근/퇴근) 기록이 시트에 이미 가지고 있는 값 (없으면 '')
+function savedValueFor(key){
+  const date = document.getElementById('in-date').value || todayStr();
+  const rec = records.find(r=> r.date === date);
+  return rec && rec[key] ? String(rec[key]) : '';
+}
+
 // ===== 단계(스텝) 렌더링: 출근 3단계(또는 전철만 2단계) / 퇴근 2단계 =====
 function renderSteps(){
   const steps = getStepConfig(currentDirection, isSubwayOnly());
@@ -436,6 +443,13 @@ function renderSteps(){
       const i = Number(btn.dataset.step);
       const d = new Date();
       const h = pad2(d.getHours()), m = pad2(d.getMinutes());
+      // 이미 기록된 시각이 있으면(폼에 있든, 시트에 저장돼 있든) 덮어쓰기 전에 확인
+      const existing = getStepTime(i) || savedValueFor(steps[i].key);
+      if(existing){
+        const dirLabel = currentDirection==='to' ? '출근' : '퇴근';
+        const ok = confirm(`[${dirLabel}] ${steps[i].label} 시각이 이미 ${existing}로 기록돼 있어요.\n지금 시각(${h}:${m})으로 덮어쓰는 게 맞나요?`);
+        if(!ok) return;
+      }
       setStepTime(i,h,m);
       syncField({ [steps[i].key]: h+':'+m });
       showToast('저장됨 · '+h+':'+m);
