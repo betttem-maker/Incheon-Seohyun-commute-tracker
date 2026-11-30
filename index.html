@@ -59,15 +59,14 @@
   .toast{text-align:center;font-size:12px;color:var(--subway);height:16px;margin-top:6px;opacity:0;transition:opacity .3s;}
   .toast.show{opacity:1;}
   .chart-wrap{position:relative;height:210px;}
+  .chart-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px;}
+  .chart-inner{position:relative;height:210px;}
   .stat-row{display:flex;gap:10px;margin-bottom:2px;}
   .stat-card{flex:1;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center;}
   .stat-num{font-size:19px;font-weight:700;}
   .stat-num.good{color:var(--good);}
   .stat-num.bad{color:var(--danger);}
   .stat-label{font-size:10.5px;color:var(--muted);margin-top:2px;}
-  .reco-result{margin-top:12px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px;line-height:1.6;}
-  .reco-result .big{font-size:20px;font-weight:700;color:var(--subway);}
-  .reco-note{font-size:11px;color:var(--muted-2);margin-top:4px;}
   .hist-item{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);}
   .hist-item:last-child{border-bottom:none;}
   .hist-date{font-size:12px;font-weight:700;}
@@ -85,7 +84,6 @@
   .loading{color:var(--muted-2);font-size:12px;text-align:center;padding:10px 0;}
   #bus-info-group{margin-bottom:10px;}
   .hist-bus{font-size:11px;color:var(--bus);margin-top:2px;}
-  .btn-secondary{width:100%;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);color:var(--text);font-weight:600;font-size:13px;margin-top:2px;}
   .dep-filter{display:flex;gap:6px;margin-bottom:10px;}
   .dep-filter-btn{flex:1;min-width:0;padding:7px 2px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted);font-size:12px;font-weight:600;}
   .dep-filter-btn.active{background:var(--arrival);border-color:var(--arrival);color:#fff;}
@@ -98,6 +96,7 @@
   .ride-bar{display:flex;height:6px;border-radius:3px;overflow:hidden;margin:8px 0 6px;background:var(--line);}
   .ride-bar span{display:block;height:100%;}
   .bus-tags{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--muted);}
+  .bus-dir{font-size:10.5px;color:var(--muted-2);margin-top:6px;line-height:1.5;}
 </style>
 </head>
 <body>
@@ -166,22 +165,6 @@
   </section>
 
   <section>
-    <div class="sec-title" id="reco-title">출발 시간 추천</div>
-    <div class="row2">
-      <div class="field-row">
-        <label>목표 도착시간</label>
-        <select id="reco-target"></select>
-      </div>
-      <div class="field-row">
-        <label>요일</label>
-        <select id="reco-weekday"></select>
-      </div>
-    </div>
-    <button class="btn-secondary" id="btn-reco" type="button">출발 시각 계산</button>
-    <div id="reco-output"></div>
-  </section>
-
-  <section>
     <div class="sec-title">목표 대비 정시 도착률 <span class="count" id="ontime-count"></span></div>
     <div class="stat-row" id="ontime-stats"></div>
   </section>
@@ -207,7 +190,7 @@
       <button class="dep-filter-btn" data-filter="4" type="button">목</button>
       <button class="dep-filter-btn" data-filter="5" type="button">금</button>
     </div>
-    <div class="chart-wrap" id="departure-wrap"><canvas id="chart-departure"></canvas></div>
+    <div class="chart-scroll" id="departure-wrap"><div class="chart-inner" id="departure-inner"><canvas id="chart-departure"></canvas></div></div>
   </section>
 
   <section>
@@ -293,6 +276,7 @@ function getStepConfig(dir, subwayOnly){
 }
 
 let records = [];
+let recordsByDir = { to: [], from: [] };   // 출근/퇴근 기록을 각각 보관 (버스 요약·자동완성은 합산해서 사용)
 let currentDirection = 'to';
 
 function pad2(n){ return String(n).padStart(2,'0'); }
@@ -485,7 +469,7 @@ function updateBusInfoVisibility(){
 function renderBusNumberList(){
   const list = document.getElementById('bus-number-list');
   list.innerHTML = '';
-  const nums = [...new Set(records.map(r=> r.busNumber).filter(Boolean).map(String))];
+  const nums = [...new Set([...recordsByDir.to, ...recordsByDir.from].map(r=> r.busNumber).filter(Boolean).map(String))];
   nums.forEach(n=>{ const o=document.createElement('option'); o.value=n; list.appendChild(o); });
 }
 
@@ -507,12 +491,6 @@ function loadDraftIntoForm(dir){
 }
 
 function fillTargetSelects(){
-  const wdSel = document.getElementById('reco-weekday');
-  WD_ORDER.forEach(wd=>{
-    const o=document.createElement('option'); o.value=wd; o.textContent=WD_LABELS[wd]+'요일'; wdSel.appendChild(o);
-  });
-  wdSel.value = String(new Date().getDay());
-
   const wSel = document.getElementById('in-weather');
   WEATHER_LIST.forEach(w=>{
     const o=document.createElement('option'); o.value=w.emoji+' '+w.key; o.textContent=w.emoji+' '+w.key; wSel.appendChild(o);
@@ -526,7 +504,7 @@ function updateDirectionUI(){
   document.getElementById('btn-dir-from').classList.toggle('active', currentDirection==='from');
 
   const opts = TARGET_OPTIONS[currentDirection];
-  ['in-target','reco-target'].forEach(id=>{
+  ['in-target'].forEach(id=>{
     const sel = document.getElementById(id);
     sel.innerHTML = '';
     opts.forEach(t=>{
@@ -539,7 +517,6 @@ function updateDirectionUI(){
   });
   document.getElementById('target-label').textContent = currentDirection==='to' ? '목표 도착시간(회사)' : '목표 도착시간(집)';
 
-  document.getElementById('reco-title').textContent = currentDirection==='to' ? '출발 시간 추천' : '퇴근 시간 추천';
   document.getElementById('subway-only-row').style.display = currentDirection==='to' ? 'block' : 'none';
 
   restoreSubwayOnlyCheckbox(currentDirection);
@@ -613,12 +590,21 @@ function deleteRecord(id){
 
 function loadRecords(){
   const dir = currentDirection;
+  const other = dir === 'to' ? 'from' : 'to';
   api.getRecords(dir)
-    .then((data)=>{ if(dir !== currentDirection) return; records = data || []; renderAll(); })
+    .then((data)=>{
+      recordsByDir[dir] = data || [];
+      if(dir !== currentDirection) return;
+      records = recordsByDir[dir]; renderAll();
+    })
     .catch((err)=>{
       if(dir !== currentDirection) return;
       document.getElementById('history').innerHTML = '<div class="empty-state">불러오기 실패: '+escapeHtml(err.message)+'</div>';
     });
+  // 출근·퇴근은 같은 버스를 타므로, 버스 요약/번호 자동완성은 반대 방향 기록까지 합쳐서 본다
+  api.getRecords(other)
+    .then((data)=>{ recordsByDir[other] = data || []; renderBusSummary(); renderBusNumberList(); })
+    .catch(()=>{});
 }
 
 function currentRecords(){ return records; }
@@ -646,14 +632,16 @@ function segMean(arr, key){
   return vals.length ? mean(vals) : 0;
 }
 
-function renderStackedChart(canvasId, chartRef, groups, labels){
+function renderStackedChart(canvasId, chartRef, groups, labels, opts){
+  opts = opts || {};
   const defs = SEGMENT_DEFS[currentDirection];
   const datasets = defs.map(def=>({
     label: def.label,
     data: labels.map((_,i)=> +segMean(groups[i]||[], def.key).toFixed(1)),
     backgroundColor: def.color,
-    barThickness: 26,
-    maxBarThickness: 26
+    maxBarThickness: 26,        // 막대 최대 두께(모든 차트 동일)
+    barPercentage: 0.7,         // 칸 안에서 막대가 차지하는 비율 -> 칸이 좁아져도 막대끼리 붙지 않음
+    categoryPercentage: 0.85
   }));
   const ctx = document.getElementById(canvasId).getContext('2d');
   if(chartRef.chart) chartRef.chart.destroy();
@@ -663,7 +651,7 @@ function renderStackedChart(canvasId, chartRef, groups, labels){
     options:{
       responsive:true, maintainAspectRatio:false,
       scales:{
-        x:{ stacked:true, ticks:{color:'#8B93A7', font:{size:10}}, grid:{color:'#2A3040'} },
+        x:{ stacked:true, ticks:Object.assign({color:'#8B93A7', font:{size:10}}, opts.allLabels ? {autoSkip:false, maxRotation:0, minRotation:0} : {}), grid:{color:'#2A3040'} },
         y:{ stacked:true, ticks:{color:'#8B93A7'}, grid:{color:'#2A3040'}, title:{display:true,text:'분',color:'#8B93A7'} }
       },
       plugins:{
@@ -741,15 +729,20 @@ function renderDepartureChart(){
     wrap.innerHTML = '<div class="empty-state">'+msg+'</div>';
     return;
   }
-  if(!wrap.querySelector('canvas')) wrap.innerHTML = '<canvas id="chart-departure"></canvas>';
+  if(!wrap.querySelector('canvas')) wrap.innerHTML = '<div class="chart-inner" id="departure-inner"><canvas id="chart-departure"></canvas></div>';
+  // 구간(막대) 하나당 최소 46px을 확보해서, 구간이 많아져도 막대가 뭉치지 않게 한다. 넘치면 좌우로 스크롤.
+  const SLOT_PX = 46;
+  const inner = document.getElementById('departure-inner');
+  const needed = keys.length * SLOT_PX;
+  inner.style.width = needed > wrap.clientWidth ? needed + 'px' : '100%';
   const labels = keys.map(k=>{
     const arr = byDep[k];
     const avgTotal = Math.round(mean(arr.map(a=>a.total)));
     const rangeEnd = fromMin(toMin(k)+14);
-    return [k+'~'+rangeEnd, avgTotal+'분'];
+    return [k, '~'+rangeEnd, avgTotal+'분'];
   });
   const groupsInOrder = keys.map(k=> byDep[k]);
-  renderStackedChart('chart-departure', departureChartRef, groupsInOrder, labels);
+  renderStackedChart('chart-departure', departureChartRef, groupsInOrder, labels, { allLabels:true });
 }
 
 let chartTrend;
@@ -809,27 +802,25 @@ function renderOntimeStats(){
   `;
 }
 
-// ===== 버스 요약: 승차감 분포 / 뒷자리 종류 / 버스 번호별 =====
+// ===== 버스 요약: 버스 번호별 승차감 / 맨 뒷자리 (출근+퇴근 합산) =====
 function renderBusSummary(){
   const wrap = document.getElementById('bus-summary');
-  const recs = currentRecords().filter(r=> r.busNumber || r.rearSeat || r.rideQuality);
-  const dirLabel = currentDirection==='to' ? '출근' : '퇴근';
-  document.getElementById('bus-sum-count').textContent = recs.length ? `${dirLabel} · n=${recs.length}` : '';
+  const recs = [...recordsByDir.to, ...recordsByDir.from].filter(r=> r.busNumber || r.rearSeat || r.rideQuality);
+  document.getElementById('bus-sum-count').textContent = recs.length ? `출근+퇴근 · n=${recs.length}` : '';
   if(!recs.length){
     wrap.innerHTML = '<div class="empty-state">버스 번호·뒷자리·승차감을 입력하면 여기에 요약돼요.</div>';
     return;
   }
 
-  // 출근은 버스 구간(버스탑승→도착), 퇴근은 구간 구분이 없어 총 소요시간을 기준으로 본다
-  const metricLabel = currentDirection==='to' ? '버스 구간' : '총 소요';
+  const countOf = (arr, key, v)=> arr.filter(r=> r[key]===v).length;
+  const rideColor = { '좋음':'var(--good)', '보통':'var(--muted)', '나쁨':'var(--danger)' };
+  // 출근은 버스 구간(버스탑승→도착), 퇴근은 구간 구분이 없어 총 소요시간
   const metricOf = r=>{
     const d = getDurations(r);
     if(!d.valid) return null;
-    if(currentDirection==='to'){ const s = d.segments.find(s=> s.key==='bus'); return s ? s.minutes : null; }
+    if(r.direction === 'to'){ const s = d.segments.find(s=> s.key==='bus'); return s ? s.minutes : null; }
     return d.total;
   };
-  const countOf = (arr, key, v)=> arr.filter(r=> r[key]===v).length;
-  const rideColor = { '좋음':'var(--good)', '보통':'var(--muted)', '나쁨':'var(--danger)' };
 
   const rideTotals = RIDE_OPTIONS.map(v=> countOf(recs,'rideQuality',v));
   const seatTotals = REAR_SEAT_OPTIONS.map(v=> countOf(recs,'rearSeat',v));
@@ -844,7 +835,7 @@ function renderBusSummary(){
       <div class="stat-card"><div class="stat-num">${seatTotals[0]}</div><div class="stat-label">맨 뒷자리 ${REAR_SEAT_OPTIONS[0]}</div></div>
       <div class="stat-card"><div class="stat-num">${seatTotals[1]}</div><div class="stat-label">맨 뒷자리 ${REAR_SEAT_OPTIONS[1]}</div></div>
     </div>
-    <div class="bus-sub">버스 번호별 · ${metricLabel} 평균 기준</div>`;
+    <div class="bus-sub">버스 번호별 · 출근과 퇴근을 합산</div>`;
 
   const groups = {};
   recs.forEach(r=>{
@@ -859,8 +850,6 @@ function renderBusSummary(){
 
   keys.forEach(k=>{
     const arr = groups[k];
-    const metrics = arr.map(metricOf).filter(v=> v!==null);
-    const avgText = metrics.length ? `${metricLabel} 평균 ${Math.round(mean(metrics))}분` : `${metricLabel} 평균 -`;
     const rc = RIDE_OPTIONS.map(v=> countOf(arr,'rideQuality',v));
     const sc = REAR_SEAT_OPTIONS.map(v=> countOf(arr,'rearSeat',v));
     const rideSum = rc.reduce((a,b)=>a+b,0);
@@ -873,10 +862,19 @@ function renderBusSummary(){
       ? '뒷자리 ' + REAR_SEAT_OPTIONS.map((v,i)=> sc[i] ? `${v} ${sc[i]}` : '').filter(Boolean).join(' · ')
       : '뒷자리 미입력';
 
+    // 방향별 횟수와 평균 소요시간 (출근=버스 구간 / 퇴근=총 소요)
+    const dirBits = [['to','출근','버스 구간'],['from','퇴근','총 소요']].map(([d,label,metric])=>{
+      const sub = arr.filter(r=> r.direction===d);
+      if(!sub.length) return '';
+      const ms = sub.map(metricOf).filter(v=> v!==null);
+      return ms.length ? `${label} ${sub.length}회 · ${metric} 평균 ${Math.round(mean(ms))}분` : `${label} ${sub.length}회`;
+    }).filter(Boolean).join(' / ');
+
     html += `<div class="bus-row">
-      <div class="bus-row-top"><div class="bus-num">${escapeHtml(k)}</div><div class="bus-meta">${arr.length}회 · ${avgText}</div></div>
+      <div class="bus-row-top"><div class="bus-num">${escapeHtml(k)}</div><div class="bus-meta">총 ${arr.length}회</div></div>
       ${bar}
       <div class="bus-tags"><span>${rideTxt}</span><span>${seatTxt}</span></div>
+      <div class="bus-dir">${dirBits}</div>
     </div>`;
   });
 
@@ -898,36 +896,6 @@ function renderAvgTotalStat(){
     <div class="stat-card"><div class="stat-num">${avg}분</div><div class="stat-label">평균</div></div>
     <div class="stat-card"><div class="stat-num">${mn}분</div><div class="stat-label">최소</div></div>
     <div class="stat-card"><div class="stat-num">${mx}분</div><div class="stat-label">최대</div></div>
-  `;
-}
-
-function calcRecommendation(){
-  const target = document.getElementById('reco-target').value;
-  const weekday = Number(document.getElementById('reco-weekday').value);
-  const out = document.getElementById('reco-output');
-  const byWd = groupBy(r=> weekdayOf(r.date));
-  let arr = byWd[weekday] || [];
-  let sourceNote = `${WD_LABELS[weekday]}요일 기록 ${arr.length}건 기준`;
-
-  if(arr.length < 2){
-    const all = validRecords().map(getDurations);
-    if(all.length){ arr = all; sourceNote = `${WD_LABELS[weekday]}요일 데이터가 부족해서 전체 기록 ${all.length}건으로 계산했어요`; }
-  }
-  if(!arr.length){
-    out.innerHTML = '<div class="reco-result">아직 계산할 데이터가 없어요. 기록을 몇 번 쌓은 뒤 다시 시도해보세요.</div>';
-    return;
-  }
-
-  const avgTotal = mean(arr.map(a=>a.total));
-  const totalStd = arr.length>1 ? stddev(arr.map(a=>a.total)) : 5;
-  const buffer = Math.min(Math.max(Math.round(totalStd), 5), 20);
-  const recoTime = fromMin(Math.round(toMin(target) - avgTotal - buffer));
-
-  out.innerHTML = `
-    <div class="reco-result">
-      목표 <b>${formatHM(target)}</b> 도착이면 <span class="big">${formatHM(recoTime)}</span> 쯤 출발하는 걸 추천해요.
-      <div class="reco-note">평균 소요 ${Math.round(avgTotal)}분 + 여유 ${buffer}분(변동 반영) 기준 · ${sourceNote}</div>
-    </div>
   `;
 }
 
@@ -1019,7 +987,6 @@ document.getElementById('in-ride').addEventListener('change', ()=> syncField({ r
 
 document.getElementById('btn-save').addEventListener('click', finishRecord);
 document.getElementById('btn-reset-draft').addEventListener('click', resetDraft);
-document.getElementById('btn-reco').addEventListener('click', calcRecommendation);
 document.getElementById('btn-dir-to').addEventListener('click', ()=>{ currentDirection='to'; updateDirectionUI(); });
 document.getElementById('btn-dir-from').addEventListener('click', ()=>{ currentDirection='from'; updateDirectionUI(); });
 document.querySelectorAll('.dep-filter-btn').forEach(btn=>{
