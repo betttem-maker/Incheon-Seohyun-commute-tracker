@@ -102,9 +102,11 @@
   .overlay-foot{position:sticky;bottom:0;background:var(--surface);padding-top:10px;margin-top:8px;border-top:1px solid var(--line);}
   .overlay-status{font-size:12px;color:var(--muted);text-align:center;min-height:16px;margin-bottom:6px;}
   .hist-bus{font-size:11px;color:var(--bus);margin-top:2px;}
-  .bus-line{display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;padding:9px 2px;border-top:1px solid var(--line);font-size:14px;}
-  .bus-line:first-child{border-top:none;padding-top:2px;}
-  .bl-num{font-weight:700;color:var(--bus);}
+  #bus-summary{display:grid;grid-template-columns:1fr 1fr;column-gap:16px;}
+  #bus-summary .empty-state{grid-column:1 / -1;}
+  .bus-line{display:flex;align-items:baseline;gap:7px;padding:6px 2px;border-top:1px solid var(--line);font-size:12.5px;white-space:nowrap;min-width:0;}
+  .bus-line:nth-child(-n+2){border-top:none;padding-top:2px;}
+  .bl-num{font-weight:700;color:var(--bus);font-size:13.5px;}
   .bl-seat{color:var(--text);}
   .bl-ride{font-weight:600;}
   .bl-none{color:var(--muted-2);}
@@ -379,28 +381,63 @@ function ensureDraft(){
   }
   return d;
 }
+// ---- 서버로 못 보낸 값(오프라인 등)은 따로 보관했다가 연결되면 다시 보낸다 ----
+const QUEUE_KEY = 'commute-pending-queue';
+function getQueue(){ try{ return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); }catch(e){ return []; } }
+function setQueue(q){ try{ localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); }catch(e){} }
+// 같은 날짜·방향의 같은 칸을 나중에 정상 저장했다면, 밀려 있던 옛 값은 버린다(옛 값이 새 값을 덮어쓰지 않도록)
+function dropQueued(dir, date, keys){
+  const q = getQueue().map(it=>{
+    if(it.direction !== dir || it.date !== date) return it;
+    const f = Object.assign({}, it.fields); keys.forEach(k=> delete f[k]);
+    return Object.assign({}, it, { fields: f });
+  }).filter(it=> Object.keys(it.fields).length);
+  setQueue(q);
+}
+let flushing = false;
+async function flushQueue(){
+  if(flushing) return;
+  flushing = true;
+  try{
+    while(getQueue().length){
+      const it = getQueue()[0];
+      try{ await api.upsertRecord(Object.assign({ id: it.id, date: it.date, direction: it.direction }, it.fields)); }
+      catch(e){ break; }
+      const q = getQueue(); q.shift(); setQueue(q);
+    }
+  } finally { flushing = false; }
+}
+
 function syncField(fieldUpdates){
   const dir = currentDirection;   // 응답이 늦게 와도 원래 방향의 draft에 저장하도록 고정
   const d = ensureDraft();
   Object.assign(d, fieldUpdates, { direction: dir });
   saveDraft(dir, d);
-  api.upsertRecord(Object.assign({ id: d.id, date: d.date, direction: dir }, fieldUpdates))
+  const date = d.date;
+  api.upsertRecord(Object.assign({ id: d.id, date: date, direction: dir }, fieldUpdates))
     .then((result)=>{
       if(result && result.id && result.id !== d.id){
         d.id = result.id;
         saveDraft(dir, d);
       }
+      if(getQueue().length){
+        dropQueued(dir, date, Object.keys(fieldUpdates));
+        flushQueue();                 // 연결이 돌아왔으니 밀려 있던 값도 함께 보낸다
+      }
     })
-    .catch(()=>{ showToast('저장 지연: 다음 조작 때 재시도할게요'); });
+    .catch(()=>{
+      const q = getQueue();
+      q.push({ id: d.id, date: date, direction: dir, fields: fieldUpdates });
+      setQueue(q);
+      showToast('저장 지연: 연결되면 다시 보낼게요');
+    });
 }
-function pushDraftIfAny(dir){
-  const d = getDraft(dir);
-  if(!d) return;
-  api.upsertRecord(d)
-    .then((result)=>{
-      if(result && result.id && result.id !== d.id){ d.id = result.id; saveDraft(dir, d); }
-    })
-    .catch(()=>{});
+
+// 페이지를 열거나 새로고침할 때: 입력칸에 남아 있던 이전 값은 모두 비운다.
+// (이미 서버에 저장된 값은 시트에 그대로 있고, 못 보낸 값은 위 보관함에서 다시 전송된다)
+function resetFormStateOnLoad(){
+  clearDraftLocal('to');
+  clearDraftLocal('from');
 }
 
 // ===== 시:분 select =====
@@ -1095,6 +1132,7 @@ function renderAll(){
   renderHistory();
 }
 
+resetFormStateOnLoad();
 fillBusInfoSelects();
 fillTargetSelects();
 
@@ -1141,8 +1179,7 @@ document.getElementById('btn-import-notes').addEventListener('click', openImport
 document.getElementById('import-close').addEventListener('click', closeImportNotes);
 document.getElementById('import-apply').addEventListener('click', applyImportNotes);
 
-pushDraftIfAny('to');
-pushDraftIfAny('from');
+flushQueue();
 </script>
 </body>
 </html>
