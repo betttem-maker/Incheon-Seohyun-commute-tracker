@@ -23,6 +23,10 @@
   body{margin:0;background:var(--bg);color:var(--text);font-family:'Pretendard',-apple-system,sans-serif;}
   .app{max-width:480px;margin:0 auto;padding:18px 14px 50px;}
   .eyebrow{font-size:11px;letter-spacing:.12em;color:var(--muted-2);text-transform:uppercase;}
+  .top-row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;}
+  .refresh-btn{flex-shrink:0;margin-top:1px;padding:8px 13px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--text);font-size:12.5px;font-weight:600;white-space:nowrap;}
+  .refresh-btn:active{background:var(--surface-2);}
+  .refresh-btn:disabled{opacity:.6;}
   h1{font-size:21px;margin:6px 0 4px;font-weight:700;}
   .sub{color:var(--muted);font-size:12.5px;line-height:1.5;margin-bottom:14px;}
 
@@ -117,8 +121,13 @@
 </head>
 <body>
 <div class="app">
-  <div class="eyebrow">INCHEON ⟷ SEOHYUN</div>
-  <h1>출근 트래커</h1>
+  <div class="top-row">
+    <div class="top-title">
+      <div class="eyebrow">INCHEON ⟷ SEOHYUN</div>
+      <h1>출근 트래커</h1>
+    </div>
+    <button class="refresh-btn" id="btn-refresh" type="button" aria-label="새로고침">↻ 새로고침</button>
+  </div>
   <div class="sub">출근은 출발→버스탑승→도착(3단계), 퇴근은 출발→도착(2단계)만 찍어요. '지금'을 누르는 순간 바로 저장돼서 새로고침돼도 안전해요.</div>
 
   <div class="dir-toggle">
@@ -414,7 +423,7 @@ function syncField(fieldUpdates){
   Object.assign(d, fieldUpdates, { direction: dir });
   saveDraft(dir, d);
   const date = d.date;
-  api.upsertRecord(Object.assign({ id: d.id, date: date, direction: dir }, fieldUpdates))
+  return api.upsertRecord(Object.assign({ id: d.id, date: date, direction: dir }, fieldUpdates))
     .then((result)=>{
       if(result && result.id && result.id !== d.id){
         d.id = result.id;
@@ -1142,13 +1151,13 @@ document.getElementById('in-weather').addEventListener('change', ()=> syncField(
 let noteTimer = null;
 document.getElementById('in-note').addEventListener('input', ()=>{
   clearTimeout(noteTimer);
-  noteTimer = setTimeout(()=> syncField({ note: document.getElementById('in-note').value.trim() }), 800);
+  noteTimer = setTimeout(()=>{ noteTimer = null; syncField({ note: document.getElementById('in-note').value.trim() }); }, 800);
 });
 
 let busNumberTimer = null;
 document.getElementById('in-bus-number').addEventListener('input', ()=>{
   clearTimeout(busNumberTimer);
-  busNumberTimer = setTimeout(()=> syncField({ busNumber: document.getElementById('in-bus-number').value.trim() }), 800);
+  busNumberTimer = setTimeout(()=>{ busNumberTimer = null; syncField({ busNumber: document.getElementById('in-bus-number').value.trim() }); }, 800);
 });
 document.getElementById('in-rear-seat').addEventListener('change', ()=> syncField({ rearSeat: document.getElementById('in-rear-seat').value }));
 document.getElementById('in-ride').addEventListener('change', ()=> syncField({ rideQuality: document.getElementById('in-ride').value }));
@@ -1174,6 +1183,21 @@ document.getElementById('in-subway-only').addEventListener('change', ()=>{
   renderSteps();
   loadDraftIntoForm(currentDirection);
 });
+
+// 새로고침: 입력 중이던 메모/버스 번호가 아직 저장 전이면 먼저 저장한 뒤 페이지를 다시 불러온다.
+// 다시 불러오면 입력칸은 모두 비워지고, 시각에 맞는 탭(출근/퇴근)으로 시작하며, 기록은 시트에서 새로 가져온다.
+async function refreshApp(){
+  const btn = document.getElementById('btn-refresh');
+  btn.disabled = true; btn.textContent = '새로고침 중…';
+  const jobs = [];
+  if(noteTimer){ clearTimeout(noteTimer); noteTimer = null; jobs.push(syncField({ note: document.getElementById('in-note').value.trim() })); }
+  if(busNumberTimer){ clearTimeout(busNumberTimer); busNumberTimer = null; jobs.push(syncField({ busNumber: document.getElementById('in-bus-number').value.trim() })); }
+  if(jobs.length){
+    await Promise.race([ Promise.allSettled(jobs), new Promise(r=> setTimeout(r, 3000)) ]);   // 연결이 느려도 3초까지만 기다림
+  }
+  location.reload();
+}
+document.getElementById('btn-refresh').addEventListener('click', refreshApp);
 
 document.getElementById('btn-import-notes').addEventListener('click', openImportNotes);
 document.getElementById('import-close').addEventListener('click', closeImportNotes);
